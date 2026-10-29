@@ -1,0 +1,13 @@
+# kubectl apply -k k8s   (Secret and db-init ConfigMap are created by scripts/k8s-up.sh,
+# because their contents come from .env and db/init.sql, which live outside this folder)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - postgres.yaml
+  - mock-feed.yaml
+  - notifier.yaml
+  - matcher.yaml
+  - api.yaml
+  - scraper-cronjob.yaml

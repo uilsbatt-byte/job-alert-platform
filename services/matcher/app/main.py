@@ -27,6 +27,7 @@ Instrumentator().instrument(app).expose(app)
 NEW_LISTINGS = Counter("matcher_new_listings_total", "Listings seen for the first time")
 MATCHES = Counter("matcher_matches_total", "New listings that passed the filters")
 NOTIFY_FAILURES = Counter("matcher_notify_failures_total", "Failed calls to the notifier")
+RETRIED = Counter("matcher_notify_retries_total", "Earlier failed alerts delivered on retry")
 
 
 class Listing(BaseModel):
@@ -56,12 +57,48 @@ def ready():
     return {"status": "ready"}
 
 
+def _notify(job: dict) -> bool:
+    """Ask the notifier to send one alert; mark the match as notified on success."""
+    try:
+        resp = requests.post(f"{NOTIFIER_URL}/notify", json=job, timeout=10)
+        resp.raise_for_status()
+    except requests.RequestException as exc:
+        NOTIFY_FAILURES.inc()
+        log.error("notifier call failed for %s: %s", job["id"], exc)
+        return False
+    with db.cursor() as cur:
+        cur.execute("UPDATE matches SET notified = TRUE WHERE listing_id = %s", (job["id"],))
+    return True
+
+
+def _retry_pending(limit: int = 20) -> int:
+    """At-least-once delivery: resend matches whose earlier notification failed."""
+    with db.cursor() as cur:
+        cur.execute(
+            """SELECT l.id, l.source, l.title, l.company, l.location,
+                      l.hourly_wage, l.url, l.description
+               FROM matches m JOIN listings l ON l.id = m.listing_id
+               WHERE NOT m.notified
+               ORDER BY m.matched_at
+               LIMIT %s""",
+            (limit,),
+        )
+        pending = [dict(row) for row in cur.fetchall()]
+    sent = 0
+    for job in pending:
+        if _notify(job):
+            RETRIED.inc()
+            sent += 1
+    return sent
+
+
 @app.post("/ingest")
 def ingest(listings: list[Listing]):
     with db.cursor() as cur:
         cur.execute("SELECT config FROM filters WHERE id = 1")
         cfg = cur.fetchone()["config"]
 
+    retried = _retry_pending()
     new = matched = notified = 0
     for item in listings:
         job = item.model_dump()
@@ -88,16 +125,10 @@ def ingest(listings: list[Listing]):
         with db.cursor() as cur:
             cur.execute("INSERT INTO matches (listing_id) VALUES (%s)", (job["id"],))
 
-        try:
-            resp = requests.post(f"{NOTIFIER_URL}/notify", json=job, timeout=10)
-            resp.raise_for_status()
-        except requests.RequestException as exc:
-            NOTIFY_FAILURES.inc()
-            log.error("notifier call failed for %s: %s", job["id"], exc)
-            continue
-        with db.cursor() as cur:
-            cur.execute("UPDATE matches SET notified = TRUE WHERE listing_id = %s", (job["id"],))
-        notified += 1
+        if _notify(job):
+            notified += 1
 
-    log.info("ingest: received=%s new=%s matched=%s notified=%s", len(listings), new, matched, notified)
-    return {"received": len(listings), "new": new, "matched": matched, "notified": notified}
+    log.info("ingest: received=%s new=%s matched=%s notified=%s retried=%s",
+             len(listings), new, matched, notified, retried)
+    return {"received": len(listings), "new": new, "matched": matched,
+            "notified": notified, "retried": retried}

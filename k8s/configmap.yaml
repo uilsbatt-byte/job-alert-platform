@@ -1,0 +1,10 @@
+# Non-secret configuration shared by the services (12-factor: config in the environment).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jobalert-config
+  namespace: jobalert
+data:
+  FEED_URL: http://mock-feed:8000
+  MATCHER_URL: http://matcher:8000
+  NOTIFIER_URL: http://notifier:8000

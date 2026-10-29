@@ -1,0 +1,67 @@
+# Fake job board. Exactly 1 replica: injected listings live in this pod's memory,
+# so 2 replicas would give the scraper different answers.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-feed
+  namespace: jobalert
+  labels:
+    app: mock-feed
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mock-feed
+  template:
+    metadata:
+      labels:
+        app: mock-feed
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: mock-feed
+          image: jobalert/mock-feed:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /health      # mock-feed has no /ready (no dependencies)
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-feed
+  namespace: jobalert
+spec:
+  type: NodePort
+  selector:
+    app: mock-feed
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      nodePort: 30001            # -> localhost:8001 via kind-config.yaml

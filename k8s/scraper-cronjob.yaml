@@ -1,0 +1,47 @@
+# Scraper as a CronJob: every minute Kubernetes starts a pod that runs once
+# (SCRAPE_INTERVAL_SECONDS=0) and exits. No idle process between runs.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: scraper
+  namespace: jobalert
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid          # never two scrapes at once
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2                # retry a failed run up to 2 times
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels:
+            app: scraper
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+          containers:
+            - name: scraper
+              image: jobalert/scraper:dev
+              imagePullPolicy: IfNotPresent
+              envFrom:
+                - configMapRef:
+                    name: jobalert-config
+              env:
+                - name: SCRAPE_INTERVAL_SECONDS
+                  value: "0"
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 64Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
