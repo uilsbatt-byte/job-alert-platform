@@ -1,0 +1,36 @@
+# Horizontal Pod Autoscaler for the api.
+# metrics-server measures each pod's CPU; the HPA compares it with the pod's
+# CPU *request* (50m in api.yaml). Above 50% on average it adds pods (max 6),
+# and when the load is gone it removes them again (min 2).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+  namespace: jobalert
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0      # react immediately to load
+      policies:
+        - type: Pods
+          value: 2                       # add at most 2 pods every 15 s
+          periodSeconds: 15
+    scaleDown:
+      stabilizationWindowSeconds: 60     # wait 60 s of low load before removing pods
+      policies:                          # (default is 300 s; shortened for the demo)
+        - type: Pods
+          value: 1
+          periodSeconds: 30

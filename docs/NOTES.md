@@ -190,6 +190,49 @@ there.
 
 ---
 
+## 3c. Stage 4: autoscaling with the HPA (Oct 29)
+
+### Pieces
+- **metrics-server** (installed by `k8s-up.sh`): every ~15 s it asks each
+  node's kubelet how much CPU and memory every pod uses
+  (`kubectl top pods` shows the same numbers).
+- **HorizontalPodAutoscaler** `k8s/hpa.yaml` for the api: min 2, max 6
+  pods, target **50% of the CPU request**. The api requests 50m CPU
+  (5% of one core), so the target is about 25m per pod on average.
+- **`scripts/load.sh`**: starts a `loadgen` pod inside the cluster with 30
+  parallel workers calling `/matches` and `/stats` for 3 minutes. The calls
+  go through the api **Service**, so the load is shared by all api pods.
+
+### How the HPA decides (asked in exams)
+`desired pods = ceil(current pods x current CPU% / target CPU%)`
+Example from the test: 2 pods at 245% -> 2 x 245 / 50 = 9.8 -> 10, capped
+at max 6. My `behavior` settings allow at most +2 pods every 15 s, which is
+why it went 2 -> 4 -> 6 instead of jumping.
+
+### What happened in the test
+| Time | CPU vs target | Pods |
+|---|---|---|
+| before load | 7% / 50% | 2 |
+| load starts | 245% / 50% | 2 -> scaling |
+| +15 s | 355% / 50% | 4 |
+| +30 s | 250% / 50% | **6 (max)** |
+| steady | ~115% / 50% | 6 |
+
+- With 6 pods the average dropped from 355% to ~115%: the same load
+  spread over 3x more pods. It stays above 50% because 6 is the cap.
+- Why a cap? On a laptop (or in a paid cloud) capacity costs money; max
+  replicas protects the cluster. Also, past a point the **database** (one
+  pod, shared by all api pods) becomes the bottleneck, so more api pods
+  would not help much. Scaling the stateless tier is easy; scaling the
+  database is the hard part (read replicas, caching, a managed DB).
+- After the load stops, the HPA waits 60 s (`stabilizationWindowSeconds`)
+  and then removes 1 pod every 30 s until it is back at 2. This avoids
+  "flapping" (pods added and removed over and over).
+- The api Deployment has **no `replicas:` field**, because the HPA owns the
+  count. With a fixed number, every redeploy would reset it.
+
+---
+
 ## 4. Useful commands
 
 ```
@@ -198,6 +241,9 @@ there.
 ./scripts/check.sh             stats, filters, latest matches
 ./scripts/inject-listing.sh    add a new matching job to the feed
 ./scripts/k8s-scrape-now.sh    run the scraper now
+./scripts/load.sh              3 min of load on the api (autoscaler demo)
+kubectl -n jobalert get hpa api -w       watch the autoscaler live
+kubectl -n jobalert top pods             CPU / memory per pod
 kubectl -n jobalert get pods -o wide     which pods, on which node
 kubectl -n jobalert logs deploy/matcher  logs of one service
 kubectl -n jobalert describe pod <name>  why a pod is not starting
@@ -208,7 +254,6 @@ Docker Compose and the kind cluster must not run at the same time.
 ---
 
 ## 5. Still to do
-- Stage 4: HPA (autoscaler), metrics-server, load script
 - Stage 5: Prometheus + Grafana dashboard + one alert
 - Stage 6: README, diagram, slides, 3 rehearsals, backup recording
 - Ask the instructor: local kind cluster OK? OpenStack required? public

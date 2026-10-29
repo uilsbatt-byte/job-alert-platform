@@ -10,4 +10,5 @@ resources:
   - notifier.yaml
   - matcher.yaml
   - api.yaml
+  - hpa.yaml
   - scraper-cronjob.yaml
