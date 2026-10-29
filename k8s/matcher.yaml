@@ -41,12 +41,14 @@ spec:
               port: http
             initialDelaySeconds: 3
             periodSeconds: 5
+            timeoutSeconds: 3        # under load a reply can take >1 s (default timeout)
           livenessProbe:
             httpGet:
               path: /health       # process alive -> no restart just because the DB is down
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
+            timeoutSeconds: 3        # don't restart a pod just because it is busy
           resources:
             requests:
               cpu: 50m

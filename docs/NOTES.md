@@ -231,6 +231,27 @@ why it went 2 -> 4 -> 6 instead of jumping.
 - The api Deployment has **no `replicas:` field**, because the HPA owns the
   count. With a fixed number, every redeploy would reset it.
 
+### Problem found by the load test: 15% errors at the start
+- First load run: 1,198 errors out of 7,903 requests, almost all in the
+  first 30 s while there were only 2 api pods. After scaling to 6 pods the
+  errors almost stopped.
+- Behind the scenes: each api pod had a database connection pool of 10,
+  but FastAPI runs up to 40 requests at once per pod. With ~15 requests per
+  pod, some asked for a connection when all 10 were busy, and psycopg2's
+  pool **fails immediately** -> HTTP 500. `/ready` also needs a connection,
+  so a busy pod could fail its readiness check and be taken out of the
+  Service, pushing even more load onto the remaining pod.
+- Fix 1 (back-pressure): `db.py` now makes a request **wait up to 5 s** for
+  a free connection (a semaphore in front of the pool) instead of failing.
+- Fix 2: readiness/liveness probe timeouts raised from 1 s to 3 s, so a
+  slow-but-working pod is not marked unready or restarted.
+- Fix 3: `load.sh` now reports errors by type (http_500, timeout, ...).
+- Result: **0 errors** in the first 30 s with only 2 pods (4,046 requests).
+- Lesson: autoscaling hides problems only after it has reacted; the system
+  must also survive the first seconds of a spike. Also: total DB
+  connections = pods x pool size (6 x 10 + 2 x 10 = 80, PostgreSQL's
+  default limit is 100), which is another reason for `maxReplicas`.
+
 ---
 
 ## 4. Useful commands
