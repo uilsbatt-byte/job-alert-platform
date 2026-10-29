@@ -1,0 +1,91 @@
+# Stage 1: run the whole system with Docker Compose.
+#   cp .env.example .env   (then edit .env)
+#   docker compose up --build
+
+x-app-health: &app-health
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+    start_period: 5s
+
+x-db-url: &db-url
+  DATABASE_URL: postgresql://jobs:${POSTGRES_PASSWORD:-jobs}@postgres:5432/jobs
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: jobs
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jobs}
+      POSTGRES_DB: jobs
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jobs -d jobs"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  mock-feed:
+    build: ./services/mock-feed
+    <<: *app-health
+    ports:
+      - "8001:8000"
+    restart: unless-stopped
+
+  notifier:
+    build: ./services/notifier
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    <<: *app-health
+    ports:
+      - "8003:8000"
+    restart: unless-stopped
+
+  matcher:
+    build: ./services/matcher
+    environment:
+      <<: *db-url
+      NOTIFIER_URL: http://notifier:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      notifier:
+        condition: service_healthy
+    <<: *app-health
+    ports:
+      - "8002:8000"
+    restart: unless-stopped
+
+  api:
+    build: ./services/api
+    environment:
+      <<: *db-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    <<: *app-health
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  scraper:
+    build: ./services/scraper
+    environment:
+      FEED_URL: http://mock-feed:8000
+      MATCHER_URL: http://matcher:8000
+      SCRAPE_INTERVAL_SECONDS: ${SCRAPE_INTERVAL_SECONDS:-60}
+    depends_on:
+      mock-feed:
+        condition: service_healthy
+      matcher:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
