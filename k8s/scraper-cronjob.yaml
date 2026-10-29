@@ -7,6 +7,7 @@ metadata:
   namespace: jobalert
 spec:
   schedule: "* * * * *"
+  suspend: true                      # k8s-up.sh un-suspends it once all services are ready
   concurrencyPolicy: Forbid          # never two scrapes at once
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

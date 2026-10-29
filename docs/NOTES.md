@@ -170,6 +170,26 @@ there.
 
 ---
 
+## 3b. Stage 3: one-command deploy from scratch (Oct 29)
+
+- `./scripts/k8s-down.sh` then `time ./scripts/k8s-up.sh`: a brand-new
+  3-node cluster with everything running in **1 min 24 s**.
+  A redeploy on an existing cluster takes about **38 s**.
+
+### Problem found: scraper pods in "Error" right after a fresh deploy
+- Behind the scenes: the CronJob fires every minute from the moment it is
+  created. On a fresh cluster its first run started before matcher and
+  mock-feed were ready, so the scraper got "connection refused" and the
+  pod failed. It is a start-up race, not a code bug.
+- Fix: the CronJob is created **suspended** (`suspend: true`). After every
+  service passes its readiness check, `k8s-up.sh` un-suspends it and
+  removes any failed scraper pods.
+- Lesson: the order of start-up matters. Kubernetes has no `depends_on`
+  like Compose, so you control it with readiness checks and the deploy
+  script.
+
+---
+
 ## 4. Useful commands
 
 ```
@@ -188,7 +208,6 @@ Docker Compose and the kind cluster must not run at the same time.
 ---
 
 ## 5. Still to do
-- Stage 3: polish the one-command deploy, test teardown + redeploy from scratch
 - Stage 4: HPA (autoscaler), metrics-server, load script
 - Stage 5: Prometheus + Grafana dashboard + one alert
 - Stage 6: README, diagram, slides, 3 rehearsals, backup recording

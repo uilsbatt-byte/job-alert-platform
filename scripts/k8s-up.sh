@@ -72,6 +72,10 @@ for d in mock-feed notifier matcher api; do
   kubectl -n "$NS" rollout status "deploy/$d" --timeout=180s
 done
 
+echo "==> Starting the scraper schedule"
+kubectl -n "$NS" patch cronjob scraper -p '{"spec":{"suspend":false}}' >/dev/null
+kubectl -n "$NS" delete pod -l app=scraper --field-selector=status.phase=Failed --ignore-not-found >/dev/null
+
 echo
 kubectl -n "$NS" get pods -o wide
 echo
