@@ -254,6 +254,46 @@ why it went 2 -> 4 -> 6 instead of jumping.
 
 ---
 
+## 3d. Stage 5: monitoring (Nov 10)
+
+### Pieces (installed by `./scripts/monitoring-up.sh` with Helm)
+- **kube-prometheus-stack**: Prometheus (collects and stores metrics, evaluates
+  alert rules), Alertmanager (receives firing alerts), Grafana (dashboards),
+  kube-state-metrics (turns Kubernetes objects into metrics: replicas, HPA),
+  node-exporter (one per node: node CPU/memory/disk).
+- **ServiceMonitor** `k8s/monitoring/servicemonitor.yaml`: "scrape `/metrics`
+  every 15 s on every Service labelled `part-of: jobalert`". Prometheus
+  discovered all 7 app pods automatically (Status -> Target health: 7/7 UP).
+- **PrometheusRule** `k8s/monitoring/alerts.yaml`: 3 alerts (a deployment has
+  0 pods for 30 s; Telegram notifications failing; >5% HTTP 5xx for 1 min).
+- **Dashboard** `k8s/monitoring/dashboard.yaml`: a ConfigMap with label
+  `grafana_dashboard=1`; Grafana's sidecar loads it automatically.
+- `./scripts/monitoring-open.sh`: Grafana on localhost:3000, Prometheus on
+  localhost:9090 (kubectl port-forward).
+
+### Pull vs push (exam question)
+Prometheus **pulls** (scrapes) metrics from each pod; the apps only expose a
+`/metrics` page. New pods are found automatically through the Kubernetes API,
+so autoscaled pods appear on the dashboard without any configuration.
+
+### Problems found in Stage 5
+1. **Helm install failed: "expected string; got int64".** The Grafana password
+   was all digits, so `--set` turned it into a number. Fix: `--set-string`.
+2. **"api pods" showed two numbers (2 and 6).** After the Mac restart,
+   kube-state-metrics came back with a new IP, so Prometheus kept the old and
+   the new series side by side for a while. Fix: wrap the queries in `max()`.
+3. **No Telegram messages although everything was "green".** Dashboard:
+   Matches = 1 but Telegram messages sent = 0. Cause: `TELEGRAM_CHAT_ID` was
+   empty in `.env`, so the Kubernetes Secret had an empty chat ID and the
+   notifier silently ran in dry-run mode. Fix: put the chat ID back in `.env`,
+   rerun `k8s-up.sh` (rebuilds the Secret). `k8s-up.sh` now prints a WARNING
+   when the token or chat ID is empty.
+   Lesson: "all pods healthy" is not the same as "the system works".
+   **Business metrics** (matches vs messages sent) revealed the problem that
+   health checks could not see.
+
+---
+
 ## 4. Useful commands
 
 ```
@@ -262,6 +302,8 @@ why it went 2 -> 4 -> 6 instead of jumping.
 ./scripts/check.sh             stats, filters, latest matches
 ./scripts/inject-listing.sh    add a new matching job to the feed
 ./scripts/k8s-scrape-now.sh    run the scraper now
+./scripts/monitoring-up.sh      install Prometheus + Grafana + alerts
+./scripts/monitoring-open.sh    open Grafana :3000 and Prometheus :9090
 ./scripts/load.sh              3 min of load on the api (autoscaler demo)
 kubectl -n jobalert get hpa api -w       watch the autoscaler live
 kubectl -n jobalert top pods             CPU / memory per pod
@@ -275,7 +317,6 @@ Docker Compose and the kind cluster must not run at the same time.
 ---
 
 ## 5. Still to do
-- Stage 5: Prometheus + Grafana dashboard + one alert
 - Stage 6: README, diagram, slides, 3 rehearsals, backup recording
 - Ask the instructor: local kind cluster OK? OpenStack required? public
   cloud allowed? Is Nov 19 the demo day or the code deadline?

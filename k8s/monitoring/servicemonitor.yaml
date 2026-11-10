@@ -1,0 +1,17 @@
+# Tells Prometheus to scrape GET /metrics every 15 s on every Service in the
+# jobalert namespace that carries the label part-of=jobalert.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: jobalert
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: ["jobalert"]
+  selector:
+    matchLabels:
+      part-of: jobalert
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

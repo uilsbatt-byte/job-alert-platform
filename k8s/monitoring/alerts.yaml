@@ -1,0 +1,36 @@
+# Alert rules evaluated by Prometheus. Firing alerts appear in the Prometheus
+# UI (Alerts tab), in Alertmanager and on the Grafana dashboard.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: jobalert-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: jobalert
+      rules:
+        - alert: JobAlertServiceUnavailable
+          expr: max by (deployment) (kube_deployment_status_replicas_available{namespace="jobalert"}) == 0
+          for: 30s
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.deployment }} has no available pods"
+            description: "Deployment {{ $labels.deployment }} in namespace jobalert has had 0 ready pods for 30 s."
+        - alert: JobAlertNotificationsFailing
+          expr: sum(increase(matcher_notify_failures_total{namespace="jobalert"}[5m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Telegram alerts are failing"
+            description: "The matcher could not reach the notifier (or Telegram) in the last 5 minutes. Failed alerts are retried on the next scrape."
+        - alert: JobAlertHighErrorRate
+          expr: |
+            sum by (service) (rate(http_requests_total{namespace="jobalert", status="5xx"}[2m]))
+              / sum by (service) (rate(http_requests_total{namespace="jobalert"}[2m])) > 0.05
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.service }}: more than 5% of requests fail"
+            description: "HTTP 5xx ratio above 5% for 1 minute."

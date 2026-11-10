@@ -1,0 +1,49 @@
+# Helm values for kube-prometheus-stack (Prometheus + Alertmanager + Grafana
+# + kube-state-metrics + node-exporter), trimmed for a laptop kind cluster.
+fullnameOverride: kps
+
+# kind does not expose these control-plane components to Prometheus;
+# scraping them would only produce "target down" noise.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    # pick up ServiceMonitors / rules from any namespace, not only Helm-labelled ones
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        memory: 1Gi
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+
+grafana:
+  # adminPassword is passed by scripts/monitoring-up.sh from .env (never in Git)
+  defaultDashboardsTimezone: browser
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi

@@ -66,6 +66,9 @@ kind: Service
 metadata:
   name: matcher
   namespace: jobalert
+  labels:
+    app: matcher
+    part-of: jobalert          # picked up by the Prometheus ServiceMonitor
 spec:
   selector:
     app: matcher

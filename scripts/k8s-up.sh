@@ -55,6 +55,9 @@ echo "==> Namespace, Secret, db-init ConfigMap"
 kubectl apply -f k8s/namespace.yaml >/dev/null
 set -a; [ -f .env ] && . ./.env; set +a
 PG_PASS="${POSTGRES_PASSWORD:-jobs}"
+if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+  echo "WARNING: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is empty in .env -> notifier runs in DRY-RUN mode (no Telegram messages)."
+fi
 kubectl -n "$NS" create secret generic jobalert-secrets \
   --from-literal=POSTGRES_PASSWORD="$PG_PASS" \
   --from-literal=DATABASE_URL="postgresql://jobs:${PG_PASS}@postgres:5432/jobs" \

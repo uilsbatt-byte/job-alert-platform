@@ -68,6 +68,9 @@ kind: Service
 metadata:
   name: notifier
   namespace: jobalert
+  labels:
+    app: notifier
+    part-of: jobalert          # picked up by the Prometheus ServiceMonitor
 spec:
   selector:
     app: notifier

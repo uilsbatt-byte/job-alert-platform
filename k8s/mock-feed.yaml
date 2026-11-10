@@ -56,6 +56,9 @@ kind: Service
 metadata:
   name: mock-feed
   namespace: jobalert
+  labels:
+    app: mock-feed
+    part-of: jobalert          # picked up by the Prometheus ServiceMonitor
 spec:
   type: NodePort
   selector:

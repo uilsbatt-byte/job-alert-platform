@@ -63,6 +63,9 @@ kind: Service
 metadata:
   name: api
   namespace: jobalert
+  labels:
+    app: api
+    part-of: jobalert          # picked up by the Prometheus ServiceMonitor
 spec:
   type: NodePort
   selector:
