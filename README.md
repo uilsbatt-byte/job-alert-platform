@@ -1,99 +1,239 @@
-# Job Alert Platform (Stage 1: Docker Compose)
+# Job Alert Platform
 
-Part-time job alerts as microservices. A scraper fetches listings, a matcher
-filters them against rules stored in PostgreSQL, and a notifier sends each new
-match to Telegram. An API lets you view matches and change the filters.
+A cloud-native system that collects part-time job listings, filters them
+against my criteria and sends every new match to **Telegram**. It runs as
+microservices on **Kubernetes** with one-command deployment, autoscaling,
+self-healing, persistent storage, and monitoring with alerts.
+
+Course project for Cloud Computing (target level: **Advanced**: Kubernetes +
+automation + scaling + monitoring).
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph cluster["Kubernetes cluster (kind: 1 control plane + 2 workers)"]
+        subgraph ns["namespace: jobalert"]
+            cron["scraper<br/>CronJob, every minute"]
+            feed["mock-feed<br/>Deployment x1"]
+            matcher["matcher<br/>Deployment x2"]
+            notifier["notifier<br/>Deployment x2"]
+            api["api<br/>Deployment, HPA 2-6"]
+            pg[("PostgreSQL<br/>StatefulSet + 1Gi PVC")]
+        end
+        subgraph mon["namespace: monitoring"]
+            prom["Prometheus"]
+            graf["Grafana"]
+            am["Alertmanager"]
+        end
+    end
+    user(["Me: browser / curl"])
+    tg(["Telegram"])
+
+    cron -- "GET /listings" --> feed
+    cron -- "POST /ingest" --> matcher
+    matcher -- "dedupe, filters, matches" --> pg
+    matcher -- "POST /notify" --> notifier
+    notifier -- "Bot API" --> tg
+    api --> pg
+    user -- "localhost:8000" --> api
+    user -- "localhost:8001 (inject)" --> feed
+    prom -. "scrape /metrics" .-> api
+    prom -.-> matcher
+    prom -.-> notifier
+    prom -.-> feed
+    prom --> am
+    graf --> prom
+    user -- "localhost:3000" --> graf
+```
+
+**The journey of one listing:** the scraper CronJob starts a pod every minute,
+downloads the listings from the feed and sends them to the matcher. The matcher
+skips listings it has already seen (deduplication in PostgreSQL), checks the
+rest against the filters stored in the database, saves each match and asks the
+notifier to send it. The notifier calls the Telegram Bot API. If a send fails,
+the match stays `notified = false` and is retried on the next run.
+
+| Service | Kind | Replicas | Job |
+|---|---|---|---|
+| **mock-feed** | Deployment + NodePort | 1 | Fake job board: `GET /listings`, `POST /inject` |
+| **scraper** | CronJob | 1 per minute | Fetch the feed, post it to the matcher, exit |
+| **matcher** | Deployment + Service | 2 | Dedupe, filter, store matches, call notifier, retry failed alerts |
+| **notifier** | Deployment + Service | 2 | Send a Telegram message (dry-run if no token) |
+| **api** | Deployment + NodePort + HPA | 2-6 | `GET /matches`, `GET /stats`, `GET/PUT /filters` |
+| **PostgreSQL 16** | StatefulSet + PVC | 1 | Listings, matches, filters |
+
+All services are Python/FastAPI. Every HTTP service exposes `/health`
+(liveness), `/ready` (readiness) and `/metrics` (Prometheus). All
+configuration comes from environment variables (ConfigMap and Secret).
+
+## Cloud concepts used
+
+| Concept | Where |
+|---|---|
+| Microservices, stateless services | All state is in PostgreSQL; any replica can serve any request |
+| Declarative desired state, self-healing | Deployments/ReplicaSets recreate deleted pods |
+| Persistent storage | StatefulSet + PersistentVolumeClaim: data survives pod deletion |
+| Service discovery and load balancing | Services + cluster DNS (`http://matcher:8000`) |
+| Configuration and secrets | ConfigMap (URLs, `init.sql`), Secret (DB password, Telegram token) built from `.env` |
+| Health checks | Readiness probes control traffic, liveness probes control restarts |
+| Horizontal autoscaling | HPA on CPU for the api (2-6 pods), metrics-server |
+| Scheduled workloads | CronJob, `concurrencyPolicy: Forbid`, retries via `backoffLimit` |
+| Infrastructure automation | `k8s-up.sh`: cluster, images, secrets, manifests, readiness in one command |
+| Observability | Prometheus (pull model), Grafana dashboard, 3 alert rules |
+| Security | Non-root containers (UID 1000), no privilege escalation, all capabilities dropped, secrets never in Git |
+| Reliability | At-least-once alert delivery (retry), DB connection back-pressure, idempotent ingest |
+
+## Repository layout
 
 ```
-mock-feed --> scraper --> matcher --> notifier --> Telegram
-                             |
-                         PostgreSQL <-- api <-- you
+services/<name>/        Python service + Dockerfile (api, matcher, notifier, scraper, mock-feed)
+db/init.sql             Database schema and default filters
+k8s/                    Kubernetes manifests (kubectl apply -k k8s)
+k8s/kind-config.yaml    3-node local cluster, ports 8000/8001 on localhost
+k8s/hpa.yaml            Autoscaler for the api
+k8s/monitoring/         Helm values, ServiceMonitor, alert rules, Grafana dashboard
+scripts/                Deploy, demo and test scripts (see below)
+docker-compose.yml      Stage 1: the same system on Docker Compose
+docs/NOTES.md           Design decisions and every problem found + how it was fixed
 ```
 
-| Service    | Port (host) | Job |
-|------------|-------------|-----|
-| api        | 8000        | `GET /matches`, `GET /stats`, `GET/PUT /filters` |
-| mock-feed  | 8001        | Fake listings. `POST /inject` adds a new matching one |
-| matcher    | 8002        | `POST /ingest`: dedupe, filter, store, call notifier |
-| notifier   | 8003        | `POST /notify`: Telegram message (or dry-run log) |
-| scraper    | none        | Fetches the feed and posts to the matcher every N seconds |
-| postgres   | none        | Listings, matches, filters (volume `pgdata`) |
+## Requirements
 
-Every service also has `GET /health` (liveness), most have `GET /ready`
-(readiness), and the HTTP services expose Prometheus metrics at `GET /metrics`.
-These are used by Kubernetes probes and monitoring in later stages.
+- macOS or Linux, Docker Desktop (or OrbStack) with **4 CPUs and 8 GB RAM**
+- `kind`, `kubectl`, `helm` (`brew install kind kubectl helm`)
+- Optional: a Telegram bot (see below). Without it, alerts are logged (dry-run).
 
-## Run it
+## Quick start
 
 ```bash
-cp .env.example .env          # edit if you want real Telegram alerts
-docker compose up --build
+cp .env.example .env              # fill in Telegram + Grafana values (never commit .env)
+./scripts/k8s-up.sh               # cluster + app, about 1.5 min from scratch
+./scripts/monitoring-up.sh        # Prometheus + Grafana + alerts, 3-6 min the first time
+./scripts/monitoring-open.sh      # keep running; Grafana :3000, Prometheus :9090
 ```
 
-With no Telegram values in `.env` the notifier runs in **dry-run mode**: it logs
-the message instead of sending it. Watch it with `docker compose logs -f notifier`.
+`.env` keys: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `GRAFANA_ADMIN_PASSWORD`,
+optional `POSTGRES_PASSWORD` (default `jobs`). `k8s-up.sh` warns if the
+Telegram values are empty.
 
-### Check that it works
+| URL | What |
+|---|---|
+| http://localhost:8000/matches | API: latest matches (`/stats`, `/filters`) |
+| http://localhost:3000 | Grafana (user `admin`) -> Dashboards -> **Job Alert Platform** |
+| http://localhost:9090/targets | Prometheus scrape targets; `/alerts` for alert rules |
 
+## Demo runbook
+
+**1. Deploy from scratch**
 ```bash
-./scripts/check.sh             # stats, filters, latest matches
-./scripts/inject-listing.sh    # add a new matching listing to the feed
-./scripts/scrape-now.sh        # don't wait for the interval
-./scripts/check.sh             # one more match, one more alert
+./scripts/k8s-down.sh && time ./scripts/k8s-up.sh
 ```
 
-Change the filters while the system runs (no restart needed):
-
+**2. A new job reaches Telegram**
 ```bash
-curl -X PUT localhost:8000/filters -H 'Content-Type: application/json' \
-  -d '{"include_any":["english"],"exclude":[],"regions":["mapo"],"min_hourly_wage":11000}'
+./scripts/inject-listing.sh && ./scripts/k8s-scrape-now.sh
+./scripts/check.sh
 ```
 
-Reset everything (deletes the database volume): `docker compose down -v`
+**3. Self-healing: delete the notifier pods**
+```bash
+kubectl -n jobalert delete pod -l app=notifier --wait=false && kubectl -n jobalert get pods -l app=notifier -w
+```
 
-### Real Telegram alerts
+**4. Persistence: delete the database pod, the data survives**
+```bash
+./scripts/check.sh      # note the number of matches
+kubectl -n jobalert delete pod postgres-0 && kubectl -n jobalert wait --for=condition=ready pod/postgres-0 --timeout=120s
+./scripts/check.sh      # same number
+```
+
+**5. Autoscaling under load**
+```bash
+kubectl -n jobalert get hpa api -w     # second terminal
+./scripts/load.sh                      # 3 min, 30 parallel workers
+```
+Expected: CPU far above the 50% target, api pods 2 -> 4 -> 6, then back to 2
+about a minute after the load stops. The Grafana dashboard shows the same.
+
+**6. Alerting**
+```bash
+kubectl -n jobalert scale deploy notifier --replicas=0    # ~1 min: JobAlertServiceUnavailable fires
+kubectl -n jobalert scale deploy notifier --replicas=2    # alert clears
+```
+
+## Measured results
+
+| Test | Result |
+|---|---|
+| Deploy from scratch (new 3-node cluster + app) | about 1 min 15 s |
+| Redeploy on a running cluster | about 40 s |
+| Notifier pods deleted -> replacements Ready | about 7 s |
+| PostgreSQL pod deleted | all listings and matches kept |
+| Load test, 3 min, 30 workers | 30,307 requests, **0 errors**; api 2 -> 6 -> 2 pods |
+
+## Scripts
+
+| Script | What it does |
+|---|---|
+| `k8s-up.sh` | Create the cluster if needed, build and load images, create the Secret and ConfigMap, apply manifests, install metrics-server, wait until ready |
+| `k8s-down.sh` | Delete the cluster (including the database) |
+| `monitoring-up.sh` / `monitoring-open.sh` | Install monitoring / open Grafana and Prometheus |
+| `check.sh` | Show stats, filters and the latest matches |
+| `inject-listing.sh` | Add a new matching job to the feed |
+| `k8s-scrape-now.sh` | Run the scraper CronJob immediately |
+| `load.sh [seconds] [workers]` | In-cluster load generator with an error breakdown |
+
+## Telegram setup
 
 1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token.
-2. Send any message to your new bot.
-3. Open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `chat` -> `id`.
-4. Put both in `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) and run
-   `docker compose up -d --force-recreate notifier`.
+2. Send any message to the new bot.
+3. Get the chat ID: `curl -s "https://api.telegram.org/bot<TOKEN>/getUpdates"` -> `chat.id`.
+4. Put both in `.env` and run `./scripts/k8s-up.sh` (it rebuilds the Secret).
 
-`.env` is in `.gitignore`. Never commit the token. If it leaks, revoke it in BotFather.
+If the token ever leaks, send `/revoke` to BotFather.
+
+## Docker Compose version (Stage 1)
+
+```bash
+docker compose up -d --build
+./scripts/inject-listing.sh && ./scripts/scrape-now.sh && ./scripts/check.sh
+```
+Stop it (`docker compose down`) before using the kind cluster: both use ports 8000/8001.
 
 ## Tests
 
 ```bash
-cd services/matcher
-pip install -r requirements.txt pytest
-python -m pytest
+cd services/matcher && pip install -r requirements.txt pytest && python -m pytest
 ```
 
-## Design notes (useful for the demo and Q&A)
+## Design decisions
 
-- **Stateless services** (scraper, matcher, notifier, api) keep no data in
-  memory. All state is in PostgreSQL, so any replica can serve any request.
-  This is what makes scaling and pod-kill demos work in Kubernetes.
-- **Scraper modes:** `SCRAPE_INTERVAL_SECONDS=60` loops forever (Compose).
-  `=0` runs once and exits, which is what a Kubernetes CronJob needs.
-- **Deduplication** happens in the database (`INSERT ... ON CONFLICT DO NOTHING`),
-  so concurrent matcher replicas cannot send the same alert twice.
-- **Filters live in the database**, so changing them does not need a redeploy.
-- The mock feed is a single in-memory instance; do not scale it.
+- **Mock feed instead of real scraping:** the demo must not depend on a
+  third-party site, and most job sites restrict scraping. The scraper reads
+  any feed with the same JSON format; a real source (for example the
+  government Work24 open API) is one new adapter service plus a `FEED_URL` change.
+- **CronJob instead of a looping scraper:** no idle process; Kubernetes handles
+  scheduling, retries and history. It starts suspended and is enabled only
+  after all services are ready (avoids a start-up race).
+- **One PostgreSQL pod:** simple and enough here. It is the main limit on
+  scaling; the next step would be a managed database or read replicas.
+- **mock-feed has exactly 1 replica:** injected listings live in its memory.
+- **HPA only on the api:** it is the user-facing, CPU-bound service. The same
+  pattern applies to the matcher and notifier.
 
-## Known limitations (candidates for later stages)
+## Limitations and future work
 
-- If the notifier is down when a match is found, the match is saved with
-  `notified = false` and is **not retried**. A retry job for unsent matches
-  would be a good reliability improvement.
-- Service-to-service calls are plain HTTP without authentication, which is
-  acceptable inside a private network but worth mentioning as a trade-off.
+- Local kind cluster; next step is a cloud cluster (EKS/GKE/AKS) or OpenStack,
+  with a container registry and Ingress + TLS.
+- Service-to-service calls are plain HTTP without authentication (acceptable
+  inside the cluster network; a service mesh or NetworkPolicies would add it).
+- Alerts are visible in Prometheus, Alertmanager and Grafana; routing them to
+  Telegram or e-mail through Alertmanager is the next step.
+- Single user. Multi-user (each person sets their own filters via the bot)
+  would need a users table and per-user matching.
 
-## Next: Stage 2 (Kubernetes)
-
-Each service already has a Dockerfile, a `/health` and `/ready` endpoint, and
-configuration through environment variables, so the next step is writing the
-manifests: Deployments + Services, a CronJob for the scraper
-(`SCRAPE_INTERVAL_SECONDS=0`), a StatefulSet + PersistentVolumeClaim for
-PostgreSQL (mount `db/init.sql` via a ConfigMap), and a Secret for the Telegram
-token and database password.
+More detail, including every problem found during development and how it was
+fixed, is in [`docs/NOTES.md`](docs/NOTES.md).
