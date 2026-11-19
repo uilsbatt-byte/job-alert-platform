@@ -35,11 +35,16 @@ class Listing(BaseModel):
     hourly_wage: int | None = None
     url: str = ""
     description: str = ""
+    reasons: list[str] = []
 
 
 def format_message(job: Listing) -> str:
     wage = f"{job.hourly_wage:,} KRW/hour" if job.hourly_wage else "wage not listed"
-    return f"New job: {job.title}\n{job.company} | {job.location} | {wage}\n{job.url}"
+    lines = [f"New job: {job.title}", f"{job.company} | {job.location} | {wage}"]
+    if job.reasons:
+        lines.append("Why it matched: " + ", ".join(job.reasons))
+    lines.append(job.url)
+    return "\n".join(lines)
 
 
 @app.get("/health")

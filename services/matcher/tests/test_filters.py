@@ -43,3 +43,43 @@ def test_region_filter():
 
 def test_korean_keyword():
     assert matches(job(title="카페 알바", description="외국인 환영"), CFG)
+
+
+# --- match reasons and the default (international-student) configuration ---
+import json
+import pathlib
+import re
+
+from app.filters import match_reasons
+
+
+def default_cfg():
+    """Read the default filter config straight from db/init.sql, so the test
+    fails if someone breaks the defaults the cluster actually starts with."""
+    sql = (pathlib.Path(__file__).resolve().parents[3] / "db" / "init.sql").read_text(encoding="utf-8")
+    raw = re.search(r"VALUES \(\s*1,\s*'(\{.*?\})'", sql, re.S).group(1)
+    return json.loads(raw)
+
+
+def test_reasons_list_matched_keywords():
+    assert match_reasons(job(description="외국인 환영"), CFG) == ["english", "외국인"]
+
+
+def test_reasons_none_when_filtered_out():
+    assert match_reasons(job(hourly_wage=9000), CFG) is None
+
+
+def test_default_accepts_d2_student_job():
+    cfg = default_cfg()
+    j = job(title="카페 홀서빙 아르바이트", description="유학생 가능 (D-2 시간제취업 허가 지원)")
+    assert set(match_reasons(j, cfg)) == {"유학생", "d-2"}
+
+
+def test_default_rejects_fluent_korean_requirement():
+    cfg = default_cfg()
+    assert not matches(job(title="물류센터 포장 알바", description="외국인 가능, 단 한국어 능통자만 지원."), cfg)
+    assert not matches(job(title="Store clerk", description="Foreigners welcome. Korean required."), cfg)
+
+
+def test_default_accepts_english_job():
+    assert matches(job(title="English conversation tutor", hourly_wage=15000), default_cfg())

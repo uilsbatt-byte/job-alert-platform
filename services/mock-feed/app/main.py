@@ -28,6 +28,8 @@ BASE_LISTINGS = [
     ("PC cafe staff", "Level Up PC", "Gwanak", 9800, "Evening shifts."),
     ("Event staff - international fair", "Expo Services", "Gangnam", 13000, "Weekend event, English helpful."),
     ("Bakery counter assistant", "Morning Loaf", "Mapo", 10300, "Early shifts. No experience needed."),
+    ("카페 홀서빙 아르바이트", "성수 브루어리", "Seongdong", 11000, "유학생 가능 (D-2 시간제취업 허가 지원). 주말 근무."),
+    ("물류센터 포장 알바", "한강물류", "Gimpo", 12500, "외국인 가능, 단 한국어 능통자만 지원."),
 ]
 
 _pool = [

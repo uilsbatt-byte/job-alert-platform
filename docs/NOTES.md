@@ -320,3 +320,19 @@ Docker Compose and the kind cluster must not run at the same time.
 - Stage 6: README, diagram, slides, 3 rehearsals, backup recording
 - Ask the instructor: local kind cluster OK? OpenStack required? public
   cloud allowed? Is Nov 19 the demo day or the code deadline?
+
+## Improvements after the feature freeze (Nov 18)
+
+- **Filters for international students.** Default filters (db/init.sql) now look for
+  English / 외국인 / 유학생 / D-2 / international, and skip listings that demand fluent
+  Korean (한국어 능통, 한국어 필수, "Korean required"). The matcher records *why* a listing
+  matched, and the Telegram message shows it ("Why it matched: 유학생, d-2").
+- **Unit tests in CI.** 12 matcher tests (filter rules, including the real defaults read
+  from db/init.sql) and 2 notifier tests run on every push in GitHub Actions, before
+  the images are built and pushed to GitHub Container Registry.
+- **Alerts reach Telegram.** Alertmanager routes every `JobAlert*` alert to the same bot.
+  The bot token lives in the Secret `alertmanager-telegram`, created by
+  scripts/monitoring-up.sh from .env. Demo: `./scripts/alert-demo.sh`.
+  Monitoring is independent of the app: the alert arrives even while the notifier is down.
+- **Demo reset.** `./scripts/demo-reset.sh [--quiet]` empties listings/matches, restores the
+  default filters and replica counts, and clears injected listings, without rebuilding.

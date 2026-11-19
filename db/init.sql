@@ -27,8 +27,8 @@ CREATE TABLE IF NOT EXISTS filters (
 
 INSERT INTO filters (id, config) VALUES (
     1,
-    '{"include_any": ["english", "foreigner", "영어", "외국인"],
-      "exclude": ["경력자", "experienced only"],
+    '{"include_any": ["english", "foreigner", "international", "영어", "외국인", "유학생", "d-2"],
+      "exclude": ["경력자", "experienced only", "korean required", "fluent korean", "한국어 능통", "한국어 필수"],
       "regions": [],
       "min_hourly_wage": 10000}'
 ) ON CONFLICT (id) DO NOTHING;

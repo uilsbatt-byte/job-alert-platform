@@ -14,7 +14,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from pydantic import BaseModel
 
 from app import db
-from app.filters import matches
+from app.filters import match_reasons
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("matcher")
@@ -118,8 +118,10 @@ def ingest(listings: list[Listing]):
         new += 1
         NEW_LISTINGS.inc()
 
-        if not matches(job, cfg):
+        reasons = match_reasons(job, cfg)
+        if reasons is None:
             continue
+        job["reasons"] = reasons
         matched += 1
         MATCHES.inc()
         with db.cursor() as cur:
