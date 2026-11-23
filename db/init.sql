@@ -25,10 +25,12 @@ CREATE TABLE IF NOT EXISTS filters (
     config  JSONB NOT NULL
 );
 
+-- Default filters for international students. 10320 = Korea's 2026 legal minimum wage (KRW/hour),
+-- so listings that pay less are never sent.
 INSERT INTO filters (id, config) VALUES (
     1,
     '{"include_any": ["english", "foreigner", "international", "영어", "외국인", "유학생", "d-2"],
       "exclude": ["경력자", "experienced only", "korean required", "fluent korean", "한국어 능통", "한국어 필수"],
       "regions": [],
-      "min_hourly_wage": 10000}'
+      "min_hourly_wage": 10320}'
 ) ON CONFLICT (id) DO NOTHING;

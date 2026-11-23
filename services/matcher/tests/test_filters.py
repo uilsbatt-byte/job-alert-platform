@@ -83,3 +83,11 @@ def test_default_rejects_fluent_korean_requirement():
 
 def test_default_accepts_english_job():
     assert matches(job(title="English conversation tutor", hourly_wage=15000), default_cfg())
+
+
+def test_default_rejects_below_minimum_wage():
+    """2026 legal minimum wage is 10,320 KRW/hour: 'foreigners welcome' is not enough."""
+    cfg = default_cfg()
+    assert cfg["min_hourly_wage"] == 10320
+    assert not matches(job(title="Bubble tea maker", description="Foreigners welcome!", hourly_wage=9500), cfg)
+    assert matches(job(title="Campus library assistant", description="International students welcome.", hourly_wage=10320), cfg)

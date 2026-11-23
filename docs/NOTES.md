@@ -336,3 +336,9 @@ Docker Compose and the kind cluster must not run at the same time.
   Monitoring is independent of the app: the alert arrives even while the notifier is down.
 - **Demo reset.** `./scripts/demo-reset.sh [--quiet]` empties listings/matches, restores the
   default filters and replica counts, and clears injected listings, without rebuilding.
+- **Realistic dataset (Nov 23).** The mock feed has 29 listings (Korean and English, near Gachon,
+  Hongdae, Myeongdong, Itaewon ...): 15 pass the default filters, the rest are skipped for a reason
+  (fluent Korean required, below minimum wage, no foreigner-friendly keyword). The minimum wage
+  filter is now Korea's 2026 legal minimum, 10,320 KRW/hour. `inject-listing.sh` hands out five
+  different realistic listings in turn, all of which match. The Saramin API application is still
+  pending, so the demo uses this mock feed.
